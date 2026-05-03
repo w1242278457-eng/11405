@@ -1,37 +1,85 @@
 import * as types from "../constants/postConstants";
 import { LOGOUT } from "../constants/authConstants";
 
-const sortPostsByDate = (postIds, postMap) => {
+const sortPostsStable = (postIds, postMap) => {
   return [...postIds].sort((a, b) => {
     const postA = postMap[a];
     const postB = postMap[b];
     if (!postA || !postB) return 0;
-    return new Date(postB.createdAt) - new Date(postA.createdAt);
+    
+    const timeA = new Date(postA.createdAt).getTime();
+    const timeB = new Date(postB.createdAt).getTime();
+    
+    if (timeB !== timeA) {
+      return timeB - timeA;
+    }
+    
+    return postB._id.localeCompare(postA._id);
   });
 };
 
-const mergePosts = (existingIds, existingMap, newPosts) => {
+const shouldReplacePost = (existingPost, newPost) => {
+  if (!existingPost) return true;
+  if (!newPost) return false;
+  
+  const existingTime = new Date(existingPost.updatedAt || existingPost.createdAt).getTime();
+  const newTime = new Date(newPost.updatedAt || newPost.createdAt).getTime();
+  
+  return newTime >= existingTime;
+};
+
+const smartMergePosts = (existingIds, existingMap, newPosts, options = {}) => {
+  const { 
+    replaceAll = false, 
+    preserveLocalUpdates = true,
+    isRefresh = false 
+  } = options;
+
   if (!newPosts || newPosts.length === 0) {
     return { ids: existingIds, map: existingMap };
   }
 
-  const updatedMap = { ...existingMap };
-  const newIds = [];
+  const updatedMap = replaceAll ? {} : { ...existingMap };
+  const existingIdsSet = new Set(existingIds);
+  const newIdsSet = new Set();
 
   newPosts.forEach((post) => {
     if (!post || !post._id) return;
-    const isNew = !updatedMap[post._id];
-    updatedMap[post._id] = post;
-    if (isNew) {
-      newIds.push(post._id);
+    
+    const existingPost = existingMap[post._id];
+    
+    if (preserveLocalUpdates && existingPost) {
+      if (shouldReplacePost(existingPost, post)) {
+        updatedMap[post._id] = {
+          ...existingPost,
+          ...post,
+          likes: post.likes ?? existingPost.likes,
+          comments: post.comments ?? existingPost.comments,
+        };
+      }
+    } else {
+      updatedMap[post._id] = post;
     }
+    
+    newIdsSet.add(post._id);
   });
 
-  const allIds = [...existingIds, ...newIds];
-  const sortedIds = sortPostsByDate(allIds, updatedMap);
+  let resultIds;
+  
+  if (isRefresh && preserveLocalUpdates) {
+    const localOnlyIds = existingIds.filter((id) => !newIdsSet.has(id));
+    const allIds = [...newPosts.map((p) => p._id), ...localOnlyIds];
+    resultIds = sortPostsStable(allIds, updatedMap);
+  } else if (replaceAll) {
+    resultIds = sortPostsStable(newPosts.map((p) => p._id), updatedMap);
+  } else {
+    const newIds = newPosts.filter((p) => !existingIdsSet.has(p._id)).map((p) => p._id);
+    const allIds = [...existingIds, ...newIds];
+    resultIds = sortPostsStable(allIds, updatedMap);
+  }
 
   return {
-    ids: sortedIds,
+    ids: resultIds,
     map: updatedMap,
   };
 };
@@ -46,8 +94,9 @@ const addPostToCollections = (existingIds, existingMap, newPost) => {
     [newPost._id]: newPost,
   };
 
-  const updatedIds = [newPost._id, ...existingIds.filter((id) => id !== newPost._id)];
-  const sortedIds = sortPostsByDate(updatedIds, updatedMap);
+  const filteredIds = existingIds.filter((id) => id !== newPost._id);
+  const updatedIds = [newPost._id, ...filteredIds];
+  const sortedIds = sortPostsStable(updatedIds, updatedMap);
 
   return {
     ids: sortedIds,
@@ -59,11 +108,16 @@ const updateSinglePost = (postMap, updatedPost) => {
   if (!updatedPost || !updatedPost._id || !postMap[updatedPost._id]) {
     return postMap;
   }
+  
+  const existingPost = postMap[updatedPost._id];
+  
   return {
     ...postMap,
     [updatedPost._id]: {
-      ...postMap[updatedPost._id],
+      ...existingPost,
       ...updatedPost,
+      likes: updatedPost.likes ?? existingPost.likes,
+      comments: updatedPost.comments ?? existingPost.comments,
     },
   };
 };
@@ -90,7 +144,7 @@ const convertPostsToMap = (posts) => {
     }
   });
 
-  const sortedIds = sortPostsByDate(ids, map);
+  const sortedIds = sortPostsStable(ids, map);
 
   return { ids: sortedIds, map };
 };
@@ -243,40 +297,33 @@ const postsReducer = (state = initialState, action) => {
       };
 
     case types.CLEAR_POSTS:
-      return {
-        ...state,
-        posts: { ids: [], map: {} },
-        totalPosts: 0,
-      };
+      return state;
 
     case types.CLEAR_COMMUNITY_POSTS:
-      return {
-        ...state,
-        communityPosts: { ids: [], map: {} },
-        totalCommunityPosts: 0,
-      };
+      return state;
 
     case types.GET_POSTS_SUCCESS: {
       const newPosts = payload?.posts || [];
       const totalPosts = payload?.totalPosts || 0;
+      const isRefresh = payload?.page === 1;
 
-      if (payload.page === 1) {
-        const converted = convertPostsToMap(newPosts);
-        return {
-          ...state,
-          posts: converted,
-          totalPosts,
-          postError: null,
-        };
-      } else {
-        const merged = mergePosts(state.posts.ids, state.posts.map, newPosts);
-        return {
-          ...state,
-          posts: merged,
-          totalPosts,
-          postError: null,
-        };
-      }
+      const merged = smartMergePosts(
+        state.posts.ids,
+        state.posts.map,
+        newPosts,
+        {
+          replaceAll: false,
+          preserveLocalUpdates: true,
+          isRefresh,
+        }
+      );
+
+      return {
+        ...state,
+        posts: merged,
+        totalPosts,
+        postError: null,
+      };
     }
 
     case types.GET_POSTS_FAIL:
@@ -288,28 +335,25 @@ const postsReducer = (state = initialState, action) => {
     case types.GET_COMMUNITY_POSTS_SUCCESS: {
       const newPosts = payload?.posts || [];
       const totalCommunityPosts = payload?.totalCommunityPosts || 0;
+      const isRefresh = payload?.page === 1;
 
-      if (payload.page === 1) {
-        const converted = convertPostsToMap(newPosts);
-        return {
-          ...state,
-          communityPosts: converted,
-          totalCommunityPosts,
-          postError: null,
-        };
-      } else {
-        const merged = mergePosts(
-          state.communityPosts.ids,
-          state.communityPosts.map,
-          newPosts
-        );
-        return {
-          ...state,
-          communityPosts: merged,
-          totalCommunityPosts,
-          postError: null,
-        };
-      }
+      const merged = smartMergePosts(
+        state.communityPosts.ids,
+        state.communityPosts.map,
+        newPosts,
+        {
+          replaceAll: false,
+          preserveLocalUpdates: true,
+          isRefresh,
+        }
+      );
+
+      return {
+        ...state,
+        communityPosts: merged,
+        totalCommunityPosts,
+        postError: null,
+      };
     }
 
     case types.GET_COMMUNITY_POSTS_FAIL:
@@ -511,6 +555,13 @@ export const getPostById = (postsState, postId) => {
     return null;
   }
   return postsState.map[postId] || null;
+};
+
+export const getPostIds = (postsState) => {
+  if (!postsState || !postsState.ids) {
+    return [];
+  }
+  return [...postsState.ids];
 };
 
 export default postsReducer;

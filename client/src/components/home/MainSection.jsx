@@ -1,13 +1,12 @@
-import { memo, useMemo, useEffect, useState, useCallback } from "react";
+import { memo, useMemo, useEffect, useState, useCallback, useRef } from "react";
 import {
   getPostsAction,
-  clearPostsAction,
 } from "../../redux/actions/postActions";
 import { useSelector, useDispatch } from "react-redux";
 import Post from "../post/Post";
 import CommonLoading from "../loader/CommonLoading";
 import Home from "../../assets/home.jpg";
-import { getPostsList } from "../../redux/reducers/posts";
+import { getPostsList, getPostIds } from "../../redux/reducers/posts";
 
 const MemoizedPost = memo(Post);
 
@@ -23,39 +22,51 @@ const LoadMoreButton = ({ onClick, isLoading }) => (
 
 const MainSection = ({ userData }) => {
   const dispatch = useDispatch();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const postsState = useSelector((state) => state.posts?.posts);
   const totalPosts = useSelector((state) => state.posts?.totalPosts);
   const [isLoadMoreLoading, setIsLoadMoreLoading] = useState(false);
+  const isRequestingRef = useRef(false);
 
   const posts = useMemo(() => getPostsList(postsState), [postsState]);
+  const postIds = useMemo(() => getPostIds(postsState), [postsState]);
+  
+  const hasCachedData = postIds.length > 0;
 
   const LIMIT = 10;
 
+  const fetchPosts = useCallback((skip, isRefresh = false) => {
+    if (isRequestingRef.current) return;
+    isRequestingRef.current = true;
+
+    return dispatch(getPostsAction(LIMIT, skip)).finally(() => {
+      isRequestingRef.current = false;
+      setIsInitialLoading(false);
+    });
+  }, [dispatch, LIMIT]);
+
   useEffect(() => {
     if (userData) {
-      dispatch(getPostsAction(LIMIT, 0)).finally(() => {
-        setIsLoading(false);
-      });
+      if (hasCachedData) {
+        setIsInitialLoading(false);
+      }
+      fetchPosts(0, true);
     }
-
-    return () => {
-      dispatch(clearPostsAction());
-    };
-  }, [userData, dispatch, LIMIT]);
+  }, [userData, fetchPosts, hasCachedData]);
 
   const handleLoadMore = useCallback(() => {
+    if (isRequestingRef.current || posts.length >= totalPosts) return;
     setIsLoadMoreLoading(true);
-    dispatch(getPostsAction(LIMIT, posts.length)).finally(() => {
+    fetchPosts(posts.length).finally(() => {
       setIsLoadMoreLoading(false);
     });
-  }, [dispatch, LIMIT, posts.length]);
+  }, [fetchPosts, posts.length, totalPosts]);
 
   const memoizedPosts = useMemo(() => {
     return posts.map((post) => <MemoizedPost key={post._id} post={post} />);
   }, [posts]);
 
-  if (isLoading) {
+  if (isInitialLoading && !hasCachedData) {
     return (
       <div className="flex justify-center items-center h-screen">
         <CommonLoading />
