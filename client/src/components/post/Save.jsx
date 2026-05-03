@@ -1,4 +1,4 @@
-import { useEffect, useState, memo } from "react";
+import { useEffect, useState, memo, useMemo } from "react";
 import {
   HiOutlineArchiveBoxArrowDown,
   HiOutlineArchiveBoxXMark,
@@ -17,8 +17,8 @@ const Save = ({ postId }) => {
 
   const [saved, setSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const savedPosts = useSelector((state) => state.posts?.savedPosts);
-  const savedPostsIds = savedPosts.map((post) => post._id);
+  const savedPostsState = useSelector((state) => state.posts?.savedPosts);
+  const savedPostsIds = useMemo(() => savedPostsState?.ids || [], [savedPostsState]);
 
   useEffect(() => {
     dispatch(getSavedPostsAction());

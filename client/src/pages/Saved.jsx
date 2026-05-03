@@ -1,8 +1,9 @@
 import { getSavedPostsAction } from "../redux/actions/postActions";
 import { useDispatch, useSelector } from "react-redux";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import SavedPost from "../components/post/SavedPost";
 import NoSavedPost from "../assets/nopost.jpg";
+import { getPostsList } from "../redux/reducers/posts";
 
 const Saved = () => {
   const dispatch = useDispatch();
@@ -11,7 +12,8 @@ const Saved = () => {
     dispatch(getSavedPostsAction());
   }, [dispatch]);
 
-  const savedPosts = useSelector((state) => state.posts?.savedPosts);
+  const savedPostsState = useSelector((state) => state.posts?.savedPosts);
+  const savedPosts = useMemo(() => getPostsList(savedPostsState), [savedPostsState]);
 
   return (
     <div className="main-section bg-white border">
@@ -22,7 +24,7 @@ const Saved = () => {
 
         {savedPosts && savedPosts.length > 0 ? (
           <div className="flex flex-col items-center px-5 py-5 ">
-            {savedPosts.reverse().map((post) => (
+            {[...savedPosts].reverse().map((post) => (
               <SavedPost key={post._id} post={post} />
             ))}
           </div>

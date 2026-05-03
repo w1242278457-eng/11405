@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   getComPostsAction,
@@ -8,6 +8,7 @@ import PostForm from "../form/PostForm";
 import Post from "../post/Post";
 import FollowingUsersPosts from "./FollowingUsersPosts";
 import CommonLoading from "../loader/CommonLoading";
+import { getPostsList } from "../../redux/reducers/posts";
 
 const MemoizedPost = memo(Post);
 
@@ -15,11 +16,13 @@ const MainSection = () => {
   const dispatch = useDispatch();
 
   const communityData = useSelector((state) => state.community?.communityData);
-  const communityPosts = useSelector((state) => state.posts?.communityPosts);
+  const communityPostsState = useSelector((state) => state.posts?.communityPosts);
 
   const totalCommunityPosts = useSelector(
     (state) => state.posts?.totalCommunityPosts
   );
+
+  const communityPosts = useMemo(() => getPostsList(communityPostsState), [communityPostsState]);
 
   const [activeTab, setActiveTab] = useState("All posts");
   const [isLoading, setIsLoading] = useState(true);
@@ -44,7 +47,7 @@ const MainSection = () => {
     };
   }, [dispatch, communityData]);
 
-  const handleLoadMore = () => {
+  const handleLoadMore = useCallback(() => {
     if (
       !isLoadMoreLoading &&
       communityPosts.length > 0 &&
@@ -57,7 +60,7 @@ const MainSection = () => {
         setIsLoadMoreLoading(false);
       });
     }
-  };
+  }, [dispatch, communityData, communityPosts.length, totalCommunityPosts, isLoadMoreLoading]);
 
   const memoizedCommunityPosts = useMemo(() => {
     return communityPosts?.map((post) => (
