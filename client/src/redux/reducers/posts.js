@@ -1,15 +1,124 @@
 import * as types from "../constants/postConstants";
 import { LOGOUT } from "../constants/authConstants";
 
+const sortPostsByDate = (postIds, postMap) => {
+  return [...postIds].sort((a, b) => {
+    const postA = postMap[a];
+    const postB = postMap[b];
+    if (!postA || !postB) return 0;
+    return new Date(postB.createdAt) - new Date(postA.createdAt);
+  });
+};
+
+const mergePosts = (existingIds, existingMap, newPosts) => {
+  if (!newPosts || newPosts.length === 0) {
+    return { ids: existingIds, map: existingMap };
+  }
+
+  const updatedMap = { ...existingMap };
+  const newIds = [];
+
+  newPosts.forEach((post) => {
+    if (!post || !post._id) return;
+    const isNew = !updatedMap[post._id];
+    updatedMap[post._id] = post;
+    if (isNew) {
+      newIds.push(post._id);
+    }
+  });
+
+  const allIds = [...existingIds, ...newIds];
+  const sortedIds = sortPostsByDate(allIds, updatedMap);
+
+  return {
+    ids: sortedIds,
+    map: updatedMap,
+  };
+};
+
+const addPostToCollections = (existingIds, existingMap, newPost) => {
+  if (!newPost || !newPost._id) {
+    return { ids: existingIds, map: existingMap };
+  }
+
+  const updatedMap = {
+    ...existingMap,
+    [newPost._id]: newPost,
+  };
+
+  const updatedIds = [newPost._id, ...existingIds.filter((id) => id !== newPost._id)];
+  const sortedIds = sortPostsByDate(updatedIds, updatedMap);
+
+  return {
+    ids: sortedIds,
+    map: updatedMap,
+  };
+};
+
+const updateSinglePost = (postMap, updatedPost) => {
+  if (!updatedPost || !updatedPost._id || !postMap[updatedPost._id]) {
+    return postMap;
+  }
+  return {
+    ...postMap,
+    [updatedPost._id]: {
+      ...postMap[updatedPost._id],
+      ...updatedPost,
+    },
+  };
+};
+
+const deleteSinglePost = (ids, map, postId) => {
+  const newIds = ids.filter((id) => id !== postId);
+  const newMap = { ...map };
+  delete newMap[postId];
+  return { ids: newIds, map: newMap };
+};
+
+const convertPostsToMap = (posts) => {
+  if (!posts || posts.length === 0) {
+    return { ids: [], map: {} };
+  }
+
+  const map = {};
+  const ids = [];
+
+  posts.forEach((post) => {
+    if (post && post._id) {
+      map[post._id] = post;
+      ids.push(post._id);
+    }
+  });
+
+  const sortedIds = sortPostsByDate(ids, map);
+
+  return { ids: sortedIds, map };
+};
+
 const initialState = {
   post: null,
-  posts: [],
-  publicPosts: [],
+  posts: {
+    ids: [],
+    map: {},
+  },
+  publicPosts: {
+    ids: [],
+    map: {},
+  },
   ownPost: null,
-  savedPosts: [],
+  savedPosts: {
+    ids: [],
+    map: {},
+  },
   totalPosts: 0,
-  communityPosts: [],
-  followingUsersPosts: [],
+  communityPosts: {
+    ids: [],
+    map: {},
+  },
+  followingUsersPosts: {
+    ids: [],
+    map: {},
+  },
   totalCommunityPosts: 0,
   postError: null,
   postCategory: null,
@@ -26,13 +135,13 @@ const postsReducer = (state = initialState, action) => {
       return {
         ...state,
         post: null,
-        posts: [],
-        publicPosts: [],
+        posts: { ids: [], map: {} },
+        publicPosts: { ids: [], map: {} },
         ownPost: null,
-        savedPosts: [],
+        savedPosts: { ids: [], map: {} },
         totalPosts: 0,
-        communityPosts: [],
-        followingUsersPosts: [],
+        communityPosts: { ids: [], map: {} },
+        followingUsersPosts: { ids: [], map: {} },
         totalCommunityPosts: 0,
         postError: null,
         commentError: null,
@@ -43,16 +152,30 @@ const postsReducer = (state = initialState, action) => {
       };
 
     case types.CREATE_POST_SUCCESS:
-    case types.CONFIRM_POST_SUCCESS:
+    case types.CONFIRM_POST_SUCCESS: {
+      const updatedPosts = addPostToCollections(
+        state.posts.ids,
+        state.posts.map,
+        payload
+      );
+      const updatedCommunityPosts = addPostToCollections(
+        state.communityPosts.ids,
+        state.communityPosts.map,
+        payload
+      );
+
       return {
         ...state,
-        posts: [payload, ...state.posts],
-        communityPosts: [payload, ...state.communityPosts],
+        posts: updatedPosts,
+        communityPosts: updatedCommunityPosts,
+        totalPosts: state.totalPosts + 1,
+        totalCommunityPosts: state.totalCommunityPosts + 1,
         postError: null,
         postCategory: null,
         confirmationToken: null,
         isPostInappropriate: false,
       };
+    }
 
     case types.CREATE_POST_FAIL:
     case types.CONFIRM_POST_FAIL:
@@ -122,37 +245,39 @@ const postsReducer = (state = initialState, action) => {
     case types.CLEAR_POSTS:
       return {
         ...state,
-        posts: [],
+        posts: { ids: [], map: {} },
         totalPosts: 0,
       };
 
     case types.CLEAR_COMMUNITY_POSTS:
       return {
         ...state,
-        communityPosts: [],
+        communityPosts: { ids: [], map: {} },
         totalCommunityPosts: 0,
       };
 
-    case types.GET_POSTS_SUCCESS:
+    case types.GET_POSTS_SUCCESS: {
+      const newPosts = payload?.posts || [];
+      const totalPosts = payload?.totalPosts || 0;
+
       if (payload.page === 1) {
+        const converted = convertPostsToMap(newPosts);
         return {
           ...state,
-          posts: payload ? payload.posts : [],
-          totalPosts: payload ? payload.totalPosts : 0,
+          posts: converted,
+          totalPosts,
           postError: null,
         };
       } else {
-        const existingPosts = state.posts.map((post) => post._id);
-        const newPosts = (payload ? payload.posts : []).filter(
-          (post) => !existingPosts.includes(post._id)
-        );
+        const merged = mergePosts(state.posts.ids, state.posts.map, newPosts);
         return {
           ...state,
-          posts: [...state.posts, ...newPosts],
-          totalPosts: payload ? payload.totalPosts : 0,
+          posts: merged,
+          totalPosts,
           postError: null,
         };
       }
+    }
 
     case types.GET_POSTS_FAIL:
       return {
@@ -160,25 +285,32 @@ const postsReducer = (state = initialState, action) => {
         postError: payload,
       };
 
-    case types.GET_COMMUNITY_POSTS_SUCCESS:
+    case types.GET_COMMUNITY_POSTS_SUCCESS: {
+      const newPosts = payload?.posts || [];
+      const totalCommunityPosts = payload?.totalCommunityPosts || 0;
+
       if (payload.page === 1) {
+        const converted = convertPostsToMap(newPosts);
         return {
           ...state,
-          communityPosts: payload ? payload.posts : [],
-          totalCommunityPosts: payload ? payload.totalCommunityPosts : 0,
+          communityPosts: converted,
+          totalCommunityPosts,
           postError: null,
         };
       } else {
+        const merged = mergePosts(
+          state.communityPosts.ids,
+          state.communityPosts.map,
+          newPosts
+        );
         return {
           ...state,
-          communityPosts: [
-            ...state.communityPosts,
-            ...(payload ? payload.posts : []),
-          ],
-          totalCommunityPosts: payload ? payload.totalCommunityPosts : 0,
+          communityPosts: merged,
+          totalCommunityPosts,
           postError: null,
         };
       }
+    }
 
     case types.GET_COMMUNITY_POSTS_FAIL:
       return {
@@ -186,12 +318,14 @@ const postsReducer = (state = initialState, action) => {
         postError: payload,
       };
 
-    case types.GET_FOLLOWING_USERS_POSTS_SUCCESS:
+    case types.GET_FOLLOWING_USERS_POSTS_SUCCESS: {
+      const converted = convertPostsToMap(payload || []);
       return {
         ...state,
-        followingUsersPosts: payload ? payload : [],
+        followingUsersPosts: converted,
         postError: null,
       };
+    }
 
     case types.GET_FOLLOWING_USERS_POSTS_FAIL:
       return {
@@ -199,34 +333,53 @@ const postsReducer = (state = initialState, action) => {
         postError: payload,
       };
 
-    case types.DELETE_POST_SUCCESS:
+    case types.DELETE_POST_SUCCESS: {
+      const updatedPosts = deleteSinglePost(
+        state.posts.ids,
+        state.posts.map,
+        payload
+      );
+      const updatedCommunityPosts = deleteSinglePost(
+        state.communityPosts.ids,
+        state.communityPosts.map,
+        payload
+      );
+
       return {
         ...state,
-        posts: state.posts.filter((post) => post._id !== payload),
-        communityPosts: state.communityPosts.filter(
-          (post) => post._id !== payload
-        ),
+        posts: updatedPosts,
+        communityPosts: updatedCommunityPosts,
         postError: null,
-        totalPosts: state.totalPosts - 1,
-        totalCommunityPosts: state.totalCommunityPosts - 1,
+        totalPosts: Math.max(0, state.totalPosts - 1),
+        totalCommunityPosts: Math.max(0, state.totalCommunityPosts - 1),
       };
+    }
     case types.DELETE_POST_FAIL:
       return {
         ...state,
         postError: payload,
       };
 
-    case types.UPDATE_POST_SUCCESS:
+    case types.UPDATE_POST_SUCCESS: {
+      const updatedPostsMap = updateSinglePost(state.posts.map, payload);
+      const updatedCommunityPostsMap = updateSinglePost(
+        state.communityPosts.map,
+        payload
+      );
+
       return {
         ...state,
-        posts: state.posts.map((post) =>
-          post._id === payload._id ? payload : post
-        ),
-        communityPosts: state.communityPosts.map((post) =>
-          post._id === payload._id ? payload : post
-        ),
+        posts: {
+          ...state.posts,
+          map: updatedPostsMap,
+        },
+        communityPosts: {
+          ...state.communityPosts,
+          map: updatedCommunityPostsMap,
+        },
         postError: null,
       };
+    }
     case types.UPDATE_POST_FAIL:
       return {
         ...state,
@@ -253,14 +406,26 @@ const postsReducer = (state = initialState, action) => {
       };
 
     case types.LIKE_POST_SUCCESS:
-    case types.UNLIKE_POST_SUCCESS:
-      const { posts, communityPosts } = updatePostLike(state, payload);
+    case types.UNLIKE_POST_SUCCESS: {
+      const updatedPostsMap = updateSinglePost(state.posts.map, payload);
+      const updatedCommunityPostsMap = updateSinglePost(
+        state.communityPosts.map,
+        payload
+      );
+
       return {
         ...state,
-        posts,
-        communityPosts,
+        posts: {
+          ...state.posts,
+          map: updatedPostsMap,
+        },
+        communityPosts: {
+          ...state.communityPosts,
+          map: updatedCommunityPostsMap,
+        },
         postError: null,
       };
+    }
     case types.LIKE_POST_FAIL:
     case types.UNLIKE_POST_FAIL:
       return {
@@ -270,12 +435,14 @@ const postsReducer = (state = initialState, action) => {
 
     case types.SAVE_POST_SUCCESS:
     case types.UNSAVE_POST_SUCCESS:
-    case types.GET_SAVED_POSTS_SUCCESS:
+    case types.GET_SAVED_POSTS_SUCCESS: {
+      const converted = convertPostsToMap(payload || []);
       return {
         ...state,
-        savedPosts: payload ? payload : [],
+        savedPosts: converted,
         postError: null,
       };
+    }
     case types.SAVE_POST_FAIL:
     case types.UNSAVE_POST_FAIL:
     case types.GET_SAVED_POSTS_FAIL:
@@ -284,17 +451,20 @@ const postsReducer = (state = initialState, action) => {
         postError: payload,
       };
 
-    case types.GET_PUBLIC_POSTS_SUCCESS:
+    case types.GET_PUBLIC_POSTS_SUCCESS: {
+      const converted = convertPostsToMap(payload || []);
       return {
         ...state,
-        publicPosts: payload ? payload : [],
+        publicPosts: converted,
         postError: null,
       };
+    }
     case types.GET_PUBLIC_POSTS_FAIL:
       return {
         ...state,
         postError: payload,
       };
+
     case types.INCREASE_SAVED_BY_COUNT:
       return {
         ...state,
@@ -327,14 +497,20 @@ const postsReducer = (state = initialState, action) => {
   }
 };
 
-const updatePostLike = (state, updatedPost) => {
-  const posts = state.posts.map((post) =>
-    post._id === updatedPost._id ? updatedPost : post
-  );
-  const communityPosts = state.communityPosts.map((post) =>
-    post._id === updatedPost._id ? updatedPost : post
-  );
-  return { posts, communityPosts };
+export const getPostsList = (postsState) => {
+  if (!postsState || !postsState.ids || !postsState.map) {
+    return [];
+  }
+  return postsState.ids
+    .map((id) => postsState.map[id])
+    .filter((post) => post !== undefined);
+};
+
+export const getPostById = (postsState, postId) => {
+  if (!postsState || !postsState.map) {
+    return null;
+  }
+  return postsState.map[postId] || null;
 };
 
 export default postsReducer;

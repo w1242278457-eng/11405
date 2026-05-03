@@ -7,6 +7,7 @@ import { useSelector, useDispatch } from "react-redux";
 import Post from "../post/Post";
 import CommonLoading from "../loader/CommonLoading";
 import Home from "../../assets/home.jpg";
+import { getPostsList } from "../../redux/reducers/posts";
 
 const MemoizedPost = memo(Post);
 
@@ -23,9 +24,11 @@ const LoadMoreButton = ({ onClick, isLoading }) => (
 const MainSection = ({ userData }) => {
   const dispatch = useDispatch();
   const [isLoading, setIsLoading] = useState(true);
-  const posts = useSelector((state) => state.posts?.posts);
+  const postsState = useSelector((state) => state.posts?.posts);
   const totalPosts = useSelector((state) => state.posts?.totalPosts);
   const [isLoadMoreLoading, setIsLoadMoreLoading] = useState(false);
+
+  const posts = useMemo(() => getPostsList(postsState), [postsState]);
 
   const LIMIT = 10;
 

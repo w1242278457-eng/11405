@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import Post from "../post/Post";
 import { useSelector, useDispatch } from "react-redux";
 import { getPublicPostsAction } from "../../redux/actions/postActions";
 import CommonLoading from "../loader/CommonLoading";
+import { getPostsList } from "../../redux/reducers/posts";
 
 const PublicPost = ({ publicUserId }) => {
   const [loading, setLoading] = useState(false);
   const dispatch = useDispatch();
-  const publicPosts = useSelector((state) => state.posts?.publicPosts);
+  const publicPostsState = useSelector((state) => state.posts?.publicPosts);
+  const publicPosts = useMemo(() => getPostsList(publicPostsState), [publicPostsState]);
 
   useEffect(() => {
     const getPublicPosts = async () => {
