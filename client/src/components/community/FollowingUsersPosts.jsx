@@ -4,15 +4,17 @@ import { getFollowingUsersPostsAction } from "../../redux/actions/postActions";
 import CommonLoading from "../loader/CommonLoading";
 import Post from "../post/Post";
 import NoPost from "../../assets/nopost.jpg";
+import { getPostsList } from "../../redux/reducers/posts";
 
 const MemoizedPost = memo(Post);
 
 const FollowingUsersPosts = ({ communityData }) => {
   const dispatch = useDispatch();
 
-  const followingUsersPosts = useSelector(
+  const followingUsersPostsState = useSelector(
     (state) => state.posts?.followingUsersPosts
   );
+  const followingUsersPosts = useMemo(() => getPostsList(followingUsersPostsState), [followingUsersPostsState]);
 
   const [isLoading, setIsLoading] = useState(false);
 

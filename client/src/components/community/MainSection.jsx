@@ -1,13 +1,13 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   getComPostsAction,
-  clearCommunityPostsAction,
 } from "../../redux/actions/postActions";
 import PostForm from "../form/PostForm";
 import Post from "../post/Post";
 import FollowingUsersPosts from "./FollowingUsersPosts";
 import CommonLoading from "../loader/CommonLoading";
+import { getPostsList, getPostIds } from "../../redux/reducers/posts";
 
 const MemoizedPost = memo(Post);
 
@@ -15,49 +15,61 @@ const MainSection = () => {
   const dispatch = useDispatch();
 
   const communityData = useSelector((state) => state.community?.communityData);
-  const communityPosts = useSelector((state) => state.posts?.communityPosts);
+  const communityPostsState = useSelector((state) => state.posts?.communityPosts);
 
   const totalCommunityPosts = useSelector(
     (state) => state.posts?.totalCommunityPosts
   );
 
+  const communityPosts = useMemo(() => getPostsList(communityPostsState), [communityPostsState]);
+  const communityPostIds = useMemo(() => getPostIds(communityPostsState), [communityPostsState]);
+  
+  const hasCachedData = communityPostIds.length > 0;
+
   const [activeTab, setActiveTab] = useState("All posts");
-  const [isLoading, setIsLoading] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isLoadMoreLoading, setIsLoadMoreLoading] = useState(false);
+  const isRequestingRef = useRef(false);
   const LIMIT = 10;
 
   const postError = useSelector((state) => state.posts?.postError);
 
+  const fetchPosts = useCallback((communityId, skip, isRefresh = false) => {
+    if (isRequestingRef.current) return;
+    isRequestingRef.current = true;
+
+    return dispatch(getComPostsAction(communityId, LIMIT, skip)).finally(() => {
+      isRequestingRef.current = false;
+      setIsInitialLoading(false);
+    });
+  }, [dispatch, LIMIT]);
+
   useEffect(() => {
     const fetchInitialPosts = async () => {
       if (communityData?._id) {
-        dispatch(getComPostsAction(communityData._id, LIMIT, 0)).finally(() => {
-          setIsLoading(false);
-        });
+        if (hasCachedData) {
+          setIsInitialLoading(false);
+        }
+        fetchPosts(communityData._id, 0, true);
       }
     };
 
     fetchInitialPosts();
+  }, [dispatch, communityData, fetchPosts, hasCachedData]);
 
-    return () => {
-      dispatch(clearCommunityPostsAction());
-    };
-  }, [dispatch, communityData]);
-
-  const handleLoadMore = () => {
+  const handleLoadMore = useCallback(() => {
     if (
-      !isLoadMoreLoading &&
-      communityPosts.length > 0 &&
-      communityPosts.length < totalCommunityPosts
+      isRequestingRef.current ||
+      communityPosts.length === 0 ||
+      communityPosts.length >= totalCommunityPosts
     ) {
-      setIsLoadMoreLoading(true);
-      dispatch(
-        getComPostsAction(communityData._id, LIMIT, communityPosts.length)
-      ).finally(() => {
-        setIsLoadMoreLoading(false);
-      });
+      return;
     }
-  };
+    setIsLoadMoreLoading(true);
+    fetchPosts(communityData._id, communityPosts.length).finally(() => {
+      setIsLoadMoreLoading(false);
+    });
+  }, [fetchPosts, communityData, communityPosts.length, totalCommunityPosts]);
 
   const memoizedCommunityPosts = useMemo(() => {
     return communityPosts?.map((post) => (
@@ -65,7 +77,7 @@ const MainSection = () => {
     ));
   }, [communityPosts]);
 
-  if (isLoading || !communityData || !communityPosts) {
+  if (isInitialLoading && !hasCachedData) {
     return (
       <div className="main-section flex items-center justify-center h-screen">
         <CommonLoading />
